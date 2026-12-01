@@ -18,12 +18,14 @@ For some years I have taken on a particular challenge to make the easier puzzles
 2025: No particular challenge :(  
 2015: Crank out solutions to everything quickly, priority is to get the stars (solved all days over a couple of evenings)  
 2016: No particular challenge other than get them done, like 2015  
+2017: Undecided, was bored and did a couple
+2026: Use a different language or tool every day, including some of these AI things like lean?
 
 |Year|Stars|
 |----|----|
 |2015|50/50|
 |2016|50/50|
-|2017|0/50|
+|2017|4/50|
 |2018|0/50|
 |2019|0/50|
 |2020|0/50|
@@ -32,3 +34,4 @@ For some years I have taken on a particular challenge to make the easier puzzles
 |2023|47/50|
 |2024|37/50|
 |2025|21/24|
+|2026| - |
