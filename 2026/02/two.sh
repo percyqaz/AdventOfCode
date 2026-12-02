@@ -1,0 +1,1 @@
+zig cc two.c -o two.exe && (cat input.txt | ./two.exe | ./one.exe) 

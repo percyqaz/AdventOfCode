@@ -1,0 +1,1 @@
+zig cc one.c -o one.exe && (cat input.txt | ./one.exe)
