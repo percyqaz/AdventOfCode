@@ -1,0 +1,1 @@
+C:/GNU-Prolog/bin/gprolog.exe --query-goal main --consult-file one.pro
