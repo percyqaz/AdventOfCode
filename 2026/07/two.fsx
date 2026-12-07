@@ -1,166 +1,284 @@
 open System.IO
+open System.Collections.Generic
+open System.Linq
 
-let lines = File.ReadAllLines("input.txt") |> Array.except([""])
+// Yes this is basically a manual version of a KRR engine that would "classify" a database of facts by deriving all derivable facts
+// I tried to do this day in prolog at first
+// Prolog promptly crashed and I don't know enough prolog to waste time debugging its search strategy when the actual problem is already hard
+// You are better off reading the comments that indicate what logical rule I am following to derive facts
+// End goal: Derive a fact that tells us where X is!
 
-type Fact =
-    | DistanceBetween of a: string * b: string * dx: int * dy: int
-    | Midpoint of mid: string * a: string * b: string
+type Knowledge =
+    {
+        Locations: Dictionary<string, int * int>
+        Distances: Dictionary<string, Dictionary<string, int * int>>
+        Midpoints: Dictionary<string, Set<string * string>>
+    }
 
-let mutable known_locations : Map<string, (int * int)> = Map.empty
-let facts = ResizeArray<Fact>()
+    member this.DistancesFrom(id: string) : Dictionary<_,_> =
+        if not (this.Distances.ContainsKey(id)) then
+            this.Distances.[id] <- Dictionary<string, int * int>()
+        this.Distances.[id]
 
-for line in lines do
-    let split = line.Trim().Split()
-    match split.[2] with
-    | "at" ->
-        let coords = split.[3].Split(',')
-        known_locations <- known_locations.Add(split.[0], (int coords.[0], int coords.[1]))
-    | "between" ->
-        facts.Add(Midpoint(split.[0], split.[3], split.[5]))
-    | _ ->
-        let rel_coords = split.[2].Replace("+","").Split(',')
-        facts.Add(DistanceBetween(split.[4], split.[0], int rel_coords.[0], int rel_coords.[1]))
+    member this.AssertLocation(id: string, x: int, y: int) =
+        this.Locations.[id] <- (x, y)
 
-// Basic deduction from part 1
-let level_1_pass() = 
-    let mutable useful_pass = false
-    let mutable i = 0
-    while i < facts.Count do
+    member this.AssertDistance(a: string, b: string, dx: int, dy: int) =
+        if not (this.Distances.ContainsKey(a)) then
+            this.Distances.[a] <- Dictionary<string, int * int>()
+        this.Distances.[a].[b] <- (dx, dy)
 
-        let fact_fully_used() =
-            useful_pass <- true
-            facts.RemoveAt(i)
-            i <- i - 1
-
-        match facts.[i] with
-        | DistanceBetween(a, b, dx, dy) ->
-            match known_locations.TryFind(a), known_locations.TryFind(b) with
-            | Some(xa, ya), Some(xb, yb) -> fact_fully_used()
-            | Some(xa, ya), None ->
-                known_locations <- known_locations.Add(b, (xa + dx, ya + dy))
-                fact_fully_used()
-            | None, Some(xb, yb) ->
-                known_locations <- known_locations.Add(a, (xb - dx, yb - dy))
-                fact_fully_used()
-            | None, None -> ()
-        | Midpoint(mid, a, b) ->
-            match known_locations.TryFind(mid), known_locations.TryFind(a), known_locations.TryFind(b) with
-            | Some _, Some _, Some _ -> fact_fully_used()
-            | None, Some(xa, ya), Some(xb, yb) ->
-                known_locations <- known_locations.Add(mid, ((xb + xa) / 2, (yb + ya) / 2))
-                fact_fully_used()
-            | Some(xm, ym), None, Some(xb, yb) ->
-                let dx = xm - xb
-                let dy = ym - yb
-                known_locations <- known_locations.Add(a, (xb + 2 * dx, yb + 2 * dy))
-                fact_fully_used()
-            | Some(xm, ym), Some(xa, ya), None ->
-                let dx = xm - xa
-                let dy = ym - ya
-                known_locations <- known_locations.Add(b, (xa + 2 * dx, ya + 2 * dy))
-                fact_fully_used()
-            | _ -> ()
-
-        i <- i + 1
-
-    useful_pass
-
-while level_1_pass() do ()
-printfn "We know %d points for sure, %i facts remaining to use" known_locations.Count facts.Count
-
-// These passes are enough to solve part 1
-printfn "%A" known_locations["SHOVEL"]
-
-
-// Deductive reasoning:
-// If A is the MP of X, Y and also of X, Z, then Y = Z
-// If A is the MP of X, Y and B is the MP of X, Y, then A = B
-// If A->B is known and A->C is known then B->C is known
-let level_2_pass() =
-    let mutable useful_pass = false
-
-    let mutable distance_to: Map<string, Map<string, int * int>> = Map.empty
-    let add_rel (a: string, b: string, dx: int, dy: int) : unit =
-        if distance_to.ContainsKey(a) then
-            distance_to <- distance_to.Add(a, distance_to.[a].Add(b, (dx, dy)))
+    member this.AssertMidpoint(mid: string, a: string, b: string) : bool =
+        if not (this.Midpoints.ContainsKey(mid)) then
+            this.Midpoints.[mid] <- Set.empty
+        let a, b = if a < b then a, b else b, a
+        if this.Midpoints.[mid].Contains((a, b)) then false
         else
-            distance_to <- distance_to.Add(a, Map.empty.Add(b, (dx, dy)))
+            this.Midpoints.[mid] <- this.Midpoints.[mid].Add((a, b))
+            true
 
-    let mutable midpoints: Map<string, Set<string * string>> = Map.empty
-    let add_mid (x: string, a: string, b: string) : unit =
-        if midpoints.ContainsKey(x) then
-            midpoints <- midpoints.Add(x, midpoints.[x].Add((a, b)))
+    member this.Status() =
+
+        printf "  %i Locations known | %i Distances known | %i Midpoints known | " 
+            this.Locations.Count
+            (this.Distances.Sum(fun kv -> kv.Value.Count))
+            (this.Midpoints.Sum(fun kv -> kv.Value.Count))
+
+        if this.Locations.ContainsKey("SHOVEL") then
+            printf "SHOVEL: %A | " this.Locations.["SHOVEL"]
         else
-            midpoints <- midpoints.Add(x, Set.singleton((a, b)))
-
-    let mutable midpoints_rev : Map<string * string, Set<string>> = Map.empty
-    let add_mid_rev (x: string, a: string, b: string) : unit =
-        if midpoints_rev.ContainsKey((a, b)) then
-            midpoints_rev <- midpoints_rev.Add((a, b), midpoints_rev.[(a, b)].Add(x))
+            printf "SHOVEL: unknown |"
+        
+        if this.Locations.ContainsKey("X") then
+            printfn "X: %A" this.Locations.["X"]
         else
-            midpoints_rev <- midpoints_rev.Add((a, b), Set.singleton(x))
+            printfn "X: unknown"
 
-    for fact in facts do
+    member this.CompactionTarget() : (string * string) option =
+        this.Distances
+        |> Seq.tryPick(fun a ->
+            a.Value |> Seq.tryPick(fun b ->
+                if b.Value = (0, 0) && b.Key <> a.Key then Some(a.Key, b.Key) else None
+            )
+        )
 
-        match fact with
-        | DistanceBetween(a, b, dx, dy) ->
-            add_rel(a, b, dx, dy)
-            add_rel(b, a, -dx, -dy)
-        | Midpoint(x, a, b) -> 
-            add_mid(x, a, b)
-            add_mid_rev(x, a, b)
+    member this.Compact(a: string, b: string) : Knowledge =
+        let combined = a + ":" + b
+        let replace(n: string) = if n = a || n = b then combined else n
 
-    for x in distance_to.Keys do
-        if distance_to.[x].Count > 1 then
-            let distances = distance_to.[x] |> Map.toArray
-            for i in 0 .. distances.Length - 1 do
-                for j in i + 1 .. distances.Length - 1 do
-                    let (a, (dx1, dy1)) = distances.[i]
-                    let (b, (dx2, dy2)) = distances.[j]
-                    if not (distance_to.[a].ContainsKey(b)) then
-                        let new_fact = DistanceBetween(a, b, dx2 - dx1, dy2 - dy1)
-                        facts.Add(new_fact)
-                        useful_pass <- true
+        let new_locations = Dictionary<string, int * int>()
+        for l in this.Locations do
+            new_locations.[replace(l.Key)] <- l.Value
 
-    for x in midpoints do
-        if x.Value.Count > 1 then
-            let pairs = midpoints.[x.Key] |> Set.toArray
-            for i in 0 .. pairs.Length - 1 do
-                for j in i + 1 .. pairs.Length - 1 do
-                    let (a, b) = pairs.[i]
-                    let (c, d) = pairs.[j]
+        let new_distances = Dictionary<string, Dictionary<string, int * int>>()
+        for d in this.Distances do
+            let new_inner = Dictionary<string, int * int>()
+            for inner in d.Value do
+                new_inner.[replace(inner.Key)] <- inner.Value
+            new_distances.[replace(d.Key)] <- new_inner
 
-                    let they_are_equal(x, y) =
-                        if not(distance_to.ContainsKey(x)) ||not (distance_to.[x].ContainsKey(y)) then
-                            let new_fact = DistanceBetween(x, y, 0, 0)
-                            facts.Add(new_fact)
-                            useful_pass <- true
+        let new_midpoints = Dictionary<string, Set<string * string>>()
+        for m in this.Midpoints do
+            let new_set = Set.map (fun (a, b) -> replace(a), replace(b)) m.Value
+            new_midpoints.[replace(m.Key)] <- new_set
 
-                    if a = c && b <> d then they_are_equal(b, d)
-                    if a = d && b <> c then they_are_equal(b, c)
-                    if b = c && a <> d then they_are_equal(a, d)
-                    if b = d && a <> c then they_are_equal(a, c)
+        {
+            Locations = new_locations
+            Distances = new_distances
+            Midpoints = new_midpoints
+        }
 
-    for x in midpoints_rev do
-        if x.Value.Count > 1 then
-            let mids = midpoints_rev.[x.Key] |> Set.toArray
-            for i in 0 .. mids.Length - 1 do
-                for j in i + 1 .. mids.Length - 1 do
-                    let (x, y) = (mids.[i], mids.[j])
-                    if not(distance_to.ContainsKey(x)) ||not (distance_to.[x].ContainsKey(y)) then
-                        let new_fact = DistanceBetween(x, y, 0, 0)
-                        facts.Add(new_fact)
-                        useful_pass <- true
+let mutable k = 
+    {
+        Locations = Dictionary<string, int * int>()
+        Distances = Dictionary<string, Dictionary<string, int * int>>()
+        Midpoints = Dictionary<string, Set<string * string>>()
+    }
 
-    useful_pass
+let initial_facts() =
+    let lines = File.ReadAllLines("input.txt") |> Array.except([""])
 
-while level_2_pass() do ()
-printfn "We know %d points for sure, %i facts remaining to use" known_locations.Count facts.Count
+    for line in lines do
+        let split = line.Trim().Split()
+        match split.[2] with
+        | "at" ->
+            let coords = split.[3].Split(',')
+            k.AssertLocation(split.[0], int coords.[0], int coords.[1])
+        | "between" ->
+            k.AssertMidpoint(split.[0], split.[3], split.[5]) |> ignore
+        | _ ->
+            let rel_coords = split.[2].Replace("+","").Split(',')
+            k.AssertDistance(split.[4], split.[0], int rel_coords.[0], int rel_coords.[1])
 
-let distinct = facts |> Seq.distinct |> Seq.sort |> ResizeArray
-facts.Clear()
-facts.AddRange(distinct)
-printfn "We know %d points for sure, %i facts remaining to use" known_locations.Count facts.Count
 
-while level_1_pass() do ()
-printfn "We know %d points for sure, %i facts remaining to use" known_locations.Count facts.Count
+let deduce_all_distances() = 
+    let mutable discovered = 0
+
+    // if A -> B is known and B -> C is known, store A -> C
+    for a in k.Distances.Keys.ToArray() do
+        for b in k.DistancesFrom(a).Keys.ToArray() do
+            for c in k.DistancesFrom(b).Keys.ToArray() do
+                if not(k.DistancesFrom(a).ContainsKey(c)) then
+                    let x1, y1 = k.Distances.[a].[b]
+                    let x2, y2 = k.Distances.[b].[c]
+                    k.AssertDistance(a, c, x1 + x2, y1 + y2)
+                    discovered <- discovered + 1
+
+    // if A -> B is known, store B -> A
+    for a in k.Distances.Keys.ToArray() do
+        for b in k.DistancesFrom(a).Keys.ToArray() do
+            if not(k.DistancesFrom(b).ContainsKey(a)) then
+                let dx, dy = k.Distances.[a].[b]
+                k.AssertDistance(b, a, -dx, -dy)
+                discovered <- discovered + 1
+
+    // if A and B are known positionally, store A -> B
+    let nodes = k.Locations.Keys.ToArray()
+    for i = 0 to nodes.Length - 1 do
+        for j = i + 1 to nodes.Length - 1 do
+            let a = nodes.[i]
+            let b = nodes.[j]
+            if not(k.DistancesFrom(a).ContainsKey(b)) then
+                let ax, ay = k.Locations.[a]
+                let bx, by = k.Locations.[b]
+                k.AssertDistance(a, b, bx - ax, by - ay)
+                discovered <- discovered + 1
+
+    printfn "discovered %i new distances" discovered
+    discovered <> 0
+
+let deduce_all_locations() =
+    let mutable discovered = 0
+
+    // if A is known positionally and A -> B is known, store position of B
+    for a in k.Distances.Keys.ToArray() do
+        if k.Locations.ContainsKey(a) then
+            for b in k.DistancesFrom(a).Keys.ToArray() do
+                if not(k.Locations.ContainsKey(b)) then
+                    let x, y = k.Locations.[a]
+                    let dx, dy = k.Distances.[a].[b]
+                    k.AssertLocation(b, x + dx, y + dy)
+                    discovered <- discovered + 1
+
+    for m in k.Midpoints.Keys.ToArray() do
+        for a, b in k.Midpoints.[m] do
+            // If M is midpoint(A, B) and A and B are known positionally, store position of M
+            if not(k.Locations.ContainsKey(m)) && k.Locations.ContainsKey(a) && k.Locations.ContainsKey(b) then
+                let ax, ay = k.Locations.[a]
+                let bx, by = k.Locations.[b]
+                k.AssertLocation(m, (ax + bx) / 2, (ay + by) / 2)
+                discovered <- discovered + 1
+
+            // ... ^^ ... but **A and M** are known positionally, store position of **B**
+            elif not(k.Locations.ContainsKey(b)) && k.Locations.ContainsKey(a) && k.Locations.ContainsKey(m) then
+                let ax, ay = k.Locations.[a]
+                let mx, my = k.Locations.[m]
+                let dx, dy = mx - ax, my - ay
+                k.AssertLocation(b, ax + dx + dx, ay + dy + dy)
+                discovered <- discovered + 1
+
+            // ... ^^ ... but **B and M** are known positionally, store position of **A**
+            elif not(k.Locations.ContainsKey(a)) && k.Locations.ContainsKey(b) && k.Locations.ContainsKey(m) then
+                let bx, by = k.Locations.[b]
+                let mx, my = k.Locations.[m]
+                let dx, dy = mx - bx, my - by
+                k.AssertLocation(a, bx + dx + dx, by + dy + dy)
+                discovered <- discovered + 1
+
+    printfn "discovered %i new locations" discovered
+    discovered <> 0
+
+// Compaction does not help with fact deduction, but it makes the database of facts smaller and faster to run the other steps on
+// When A -> B = 0 (when A =/= B), compact the database by relabelling all instances of A and B with a combined A:B node
+let compact() =
+    match k.CompactionTarget() with
+    | Some(a, b) -> 
+        printfn "compacting %s = %s into one node" a b
+        k <- k.Compact(a, b)
+        true
+    | None -> false
+
+let advanced_deduction() =
+    let reverse_lookup = Dictionary<string * string, Set<string>>()
+
+    for m in k.Midpoints.Keys.ToArray() do
+        let mps = k.Midpoints.[m].ToArray()
+
+        for (a, b) in mps do
+            if not(reverse_lookup.ContainsKey((a,b))) then
+                reverse_lookup.[(a,b)] <- Set.empty
+            reverse_lookup.[(a,b)] <- reverse_lookup.[(a,b)].Add(m)
+
+        // if A is midpoint(X, Y) ^ A is midpoint(X, Z) then store Y -> Z = 0
+        for i = 0 to mps.Length - 1 do
+            for j = 0 to mps.Length - 1 do
+                let (a1, b1) = mps.[i]
+                let (a2, b2) = mps.[j]
+                if a1 = a2 && b1 <> b2 then k.AssertDistance(b1, b2, 0, 0)
+                if a1 = b2 && b1 <> a2 then k.AssertDistance(b1, a2, 0, 0)
+                if b1 = b2 && a1 <> a2 then k.AssertDistance(a1, a2, 0, 0)
+                if b1 = a2 && a1 <> b2 then k.AssertDistance(a1, b2, 0, 0)
+
+    // if A is midpoint(X, Y) ^ B is midpoint(X, Y) then store A -> B = 0
+    for r in reverse_lookup do
+        let duplicates = r.Value.ToArray()
+        for i = 0 to duplicates.Length - 1 do
+            for j = 0 to duplicates.Length - 1 do
+                let m1 = duplicates.[i]
+                let m2 = duplicates.[j]
+                k.AssertDistance(m1, m2, 0, 0)
+
+    let mutable success = false
+    while compact() do
+        success <- true
+    success
+
+let social_deduction() = 
+    let mutable discovered = 0
+
+    let position_lookup = Dictionary<int * int, string>()
+    for k in k.Locations do
+        position_lookup.Add(k.Value, k.Key) // .Add will crash if there are uncompacted duplicates
+
+    // for all A -> B, if exists a node C twice as far from A, declare that B is midpoint(A, C)
+    for a in k.Distances.Keys do
+        for b in k.DistancesFrom(a).Keys do
+            if k.Locations.ContainsKey(a) && k.Locations.ContainsKey(b) then
+                let ax, ay = k.Locations.[a]
+                let bx, by = k.Locations.[b]
+                let dx, dy = bx - ax, by - ay
+                let cx, cy = ax + dx + dx, ay + dy + dy
+
+                if position_lookup.ContainsKey((cx, cy)) then
+                    let c = position_lookup.[(cx, cy)]
+                    if k.AssertMidpoint(b, a, c) then
+                        discovered <- discovered + 1
+
+    // for all A -> B, look for an A -> C twice as far (even in relative space), declare that B is midpoint(A, C)
+    for a in k.Distances.Keys do
+        let dists = k.DistancesFrom(a).ToArray()
+        for i = 0 to dists.Length - 1 do
+            for j = 0 to dists.Length - 1 do
+                let dx1, dy1 = dists.[i].Value
+                let dx2, dy2 = dists.[j].Value
+                if dx1 * 2 = dx2 && dy1 * 2 = dy2 then
+                    let b = dists.[i].Key
+                    let c = dists.[j].Key
+                    if k.AssertMidpoint(b, a, c) then
+                        discovered <- discovered + 1
+
+    printfn "discovered %i midpoint rules" discovered
+    discovered <> 0
+
+let try_stuff(processes: (unit -> bool) array) =
+    let mutable something_did_something = true
+    while something_did_something do
+        something_did_something <- false
+        for p in processes do
+            while p() do
+                something_did_something <- true
+                k.Status()
+
+initial_facts()
+k.Status()
+try_stuff([|deduce_all_distances; deduce_all_locations; compact; advanced_deduction; social_deduction|])
