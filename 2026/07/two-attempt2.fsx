@@ -8,6 +8,10 @@ open System.Linq
 // You are better off reading the comments that indicate what logical rule I am following to derive facts
 // End goal: Derive a fact that tells us where X is!
 
+// I gave up, a bit pissed off that at every turn I cracked what the edge case I needed to account for all on my own but it doesn't ultimately work
+// Not sure if it's because I need to be using floats to handle halfway-points between integer coordinates
+// Or if there is an edge case in my input that noone on reddit has mentioned because I have independently come up with every single deduction method I saw in the thread
+
 type Knowledge =
     {
         Locations: Dictionary<string, int * int>
@@ -32,7 +36,10 @@ type Knowledge =
         if not (this.Midpoints.ContainsKey(mid)) then
             this.Midpoints.[mid] <- Set.empty
         let a, b = if a < b then a, b else b, a
-        if this.Midpoints.[mid].Contains((a, b)) then false
+        if this.Midpoints.[mid].Contains((a, b)) then 
+            false
+        elif mid = a then
+            false
         else
             this.Midpoints.[mid] <- this.Midpoints.[mid].Add((a, b))
             true
@@ -47,7 +54,7 @@ type Knowledge =
         if this.Locations.ContainsKey("SHOVEL") then
             printf "SHOVEL: %A | " this.Locations.["SHOVEL"]
         else
-            printf "SHOVEL: unknown |"
+            printf "SHOVEL: unknown | "
         
         if this.Locations.ContainsKey("X") then
             printfn "X: %A" this.Locations.["X"]
@@ -79,7 +86,7 @@ type Knowledge =
 
         let new_midpoints = Dictionary<string, Set<string * string>>()
         for m in this.Midpoints do
-            let new_set = Set.map (fun (a, b) -> replace(a), replace(b)) m.Value
+            let new_set = Set.map (fun (a, b) -> let a, b = replace(a), replace(b) in if a < b then a, b else b, a) m.Value
             new_midpoints.[replace(m.Key)] <- new_set
 
         {
@@ -87,6 +94,20 @@ type Knowledge =
             Distances = new_distances
             Midpoints = new_midpoints
         }
+
+    member this.MentionedNodes() : Set<string> =
+        let mutable nodes = Set.empty
+        let add(x) = nodes <- nodes.Add(x)
+        let add_range(xs) = Seq.iter add xs
+
+        add_range this.Locations.Keys
+        add_range this.Distances.Keys
+        for m in this.Midpoints do
+            add m.Key
+            for a,b in m.Value do
+                add a; add b
+
+        nodes
 
 let mutable k = 
     {
@@ -142,6 +163,14 @@ let deduce_all_distances() =
                 let ax, ay = k.Locations.[a]
                 let bx, by = k.Locations.[b]
                 k.AssertDistance(a, b, bx - ax, by - ay)
+                discovered <- discovered + 1
+
+    // if M is midpoint(A, B) and we know A -> M, M -> B is the same
+    for m in k.Midpoints.Keys.ToArray() do
+        for a, b in k.Midpoints.[m] do
+            if k.DistancesFrom(a).ContainsKey(m) && not(k.DistancesFrom(m).ContainsKey(b)) then
+                let dx, dy = k.Distances.[a].[m]
+                k.AssertDistance(m, b, dx, dy)
                 discovered <- discovered + 1
 
     printfn "discovered %i new distances" discovered
@@ -209,15 +238,36 @@ let advanced_deduction() =
                 reverse_lookup.[(a,b)] <- Set.empty
             reverse_lookup.[(a,b)] <- reverse_lookup.[(a,b)].Add(m)
 
-        // if A is midpoint(X, Y) ^ A is midpoint(X, Z) then store Y -> Z = 0
         for i = 0 to mps.Length - 1 do
-            for j = 0 to mps.Length - 1 do
+            for j = i + 1 to mps.Length - 1 do
                 let (a1, b1) = mps.[i]
                 let (a2, b2) = mps.[j]
+                // if A is midpoint(X, Y) ^ A is midpoint(X, Z) then store Y -> Z = 0
                 if a1 = a2 && b1 <> b2 then k.AssertDistance(b1, b2, 0, 0)
-                if a1 = b2 && b1 <> a2 then k.AssertDistance(b1, a2, 0, 0)
-                if b1 = b2 && a1 <> a2 then k.AssertDistance(a1, a2, 0, 0)
-                if b1 = a2 && a1 <> b2 then k.AssertDistance(a1, b2, 0, 0)
+                elif a1 = b2 && b1 <> a2 then k.AssertDistance(b1, a2, 0, 0)
+                elif b1 = b2 && a1 <> a2 then k.AssertDistance(a1, a2, 0, 0)
+                elif b1 = a2 && a1 <> b2 then k.AssertDistance(a1, b2, 0, 0)
+                // if M is midpoint(A, B) ^ M is midpoint(C, D) then A -> C = D -> B
+                else
+                    let a, b, c, d = a1, b1, a2, b2
+                    printfn "%s is midpoint(%s,%s)" m a b
+                    printfn "%s is midpoint(%s,%s)" m c d
+
+                    let vec_equals(start1, end1, start2, end2) =
+                        if not(k.DistancesFrom(start1).ContainsKey(end1)) && k.DistancesFrom(start2).ContainsKey(end2) then
+                            let dx, dy = k.Distances[start2].[end2]
+                            printfn "%s -> %s known, filling %s -> %s" start2 end2 start1 end1
+                            k.AssertDistance(start1, end1, dx, dy)
+                        elif k.DistancesFrom(start1).ContainsKey(end1) && not(k.DistancesFrom(start2).ContainsKey(end2)) then
+                            let dx, dy = k.Distances[start1].[end1]
+                            printfn "%s -> %s known, filling %s -> %s" start1 end1 start2 end2
+                            k.AssertDistance(start2, end2, dx, dy)
+
+                    vec_equals(a,d, c,b)
+                    vec_equals(d,a, b,c)
+                    vec_equals(a,c, d,b)
+                    vec_equals(c,a, b,d)
+
 
     // if A is midpoint(X, Y) ^ B is midpoint(X, Y) then store A -> B = 0
     for r in reverse_lookup do
@@ -270,6 +320,11 @@ let social_deduction() =
     printfn "discovered %i midpoint rules" discovered
     discovered <> 0
 
+let zeroes() =
+    for a in k.MentionedNodes() do
+        if not(k.DistancesFrom(a).ContainsKey(a)) then
+            k.Distances.[a].[a] <- 0, 0
+
 let try_stuff(processes: (unit -> bool) array) =
     let mutable something_did_something = true
     while something_did_something do
@@ -280,5 +335,9 @@ let try_stuff(processes: (unit -> bool) array) =
                 k.Status()
 
 initial_facts()
+zeroes()
 k.Status()
 try_stuff([|deduce_all_distances; deduce_all_locations; compact; advanced_deduction; social_deduction|])
+
+let mentioned = k.MentionedNodes().Count
+printfn "%i unknown after compaction" (mentioned - k.Locations.Count)
