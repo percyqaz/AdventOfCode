@@ -116,6 +116,8 @@ let mutable k =
         Midpoints = Dictionary<string, Set<string * string>>()
     }
 
+let MAGIC_NUMBER = 1024
+
 let initial_facts() =
     let lines = File.ReadAllLines("input.txt") |> Array.except([""])
 
@@ -124,12 +126,12 @@ let initial_facts() =
         match split.[2] with
         | "at" ->
             let coords = split.[3].Split(',')
-            k.AssertLocation(split.[0], int coords.[0], int coords.[1])
+            k.AssertLocation(split.[0], MAGIC_NUMBER * int coords.[0], MAGIC_NUMBER * int coords.[1])
         | "between" ->
             k.AssertMidpoint(split.[0], split.[3], split.[5]) |> ignore
         | _ ->
             let rel_coords = split.[2].Replace("+","").Split(',')
-            k.AssertDistance(split.[4], split.[0], int rel_coords.[0], int rel_coords.[1])
+            k.AssertDistance(split.[4], split.[0], MAGIC_NUMBER * int rel_coords.[0], MAGIC_NUMBER * int rel_coords.[1])
 
 
 let deduce_all_distances() = 
